@@ -1,0 +1,8 @@
+# Bytecode Python
+__pycache__/
+*.py[cod]
+
+# Artefatos locais e logs de execução (podem conter prompts e contexto)
+propostas/*-execucao.log
+propostas/.coordenador.lock
+propostas/.debate.tmp

@@ -1,0 +1,31 @@
+Defesa do recorte de artigo em Sistemas Distribuídos
+Tema-base: Plataformas de blockchains e moedas digitais
+Recorte proposto: Consenso distribuído no Bitcoin: como os nós convergem para um histórico de transações
+Prazo: Uma semana para preparar o artigo e a apresentação
+Formato previsto: Modelo de artigos da SBC, conforme as orientações da disciplina
+Por que este é o recorte mais viável
+Para este trabalho, o consenso no Bitcoin é a opção mais prática entre os recortes considerados. Ele combina uma pergunta técnica clara, fontes acessíveis e um exemplo visual que pode sustentar tanto o artigo quanto a apresentação. A recomendação depende do prazo, da ênfase em Sistemas Distribuídos e da possibilidade de estudar uma única plataforma.
+
+A pergunta central é como os nós do Bitcoin convergem para um histórico comum quando recebem blocos concorrentes em ordens diferentes? Para respondê-la, basta acompanhar um cenário. Dois mineradores produzem blocos válidos sobre o mesmo bloco anterior. Por causa do tempo de propagação das mensagens, alguns nós recebem o bloco A primeiro e outros recebem o bloco B. Quando um dos ramos passa a ter mais trabalho acumulado, os nós que o recebem e validam podem adotá-lo. A sequência permite explicar comunicação ponto a ponto, replicação, validação e consenso usando o mesmo desenho. Whitepaper do Bitcoin, seções 4 e 5. Guia técnico sobre a seleção da cadeia.
+Recorte	O que exige em uma semana	Consequência para a apresentação
+Consenso distribuído no Bitcoin	Estudar uma rede, uma regra de seleção de cadeia e um cenário de blocos concorrentes.	Um único exemplo permite explicar o problema, o mecanismo e suas limitações.
+Bitcoin e Ethereum	Estudar dois protocolos e aplicar os mesmos critérios de comparação aos dois.	A comparação é pertinente, mas exige mais tempo para explicar cada mecanismo com precisão.
+Panorama de blockchains e moedas digitais	Selecionar várias plataformas e justificar o que será abordado em cada uma.	Aumenta a variedade de assuntos e reduz o tempo disponível para aprofundar o consenso.
+Medição de desempenho de blockchains	Definir métricas e reunir dados comparáveis. Se houver experimento, preparar o ambiente e validar as medições.	A defesa dos dados e do método passa a ocupar parte da apresentação.
+
+
+A proposta pode ser desenvolvida como revisão bibliográfica narrativa, se a disciplina permitir. A análise do cenário de dois blocos concorrentes é o núcleo do trabalho. O artigo deve descrever como as fontes foram selecionadas e sustentar as afirmações técnicas com citações. O exemplo é ilustrativo e deve ser identificado dessa forma. Se o enunciado exigir mais de uma plataforma, mantenha a mesma pergunta e acrescente uma comparação delimitada com o Ethereum.
+Fontes de partida
+- Nakamoto, S. (2008). Bitcoin: A Peer-to-Peer Electronic Cash System. Leia as seções 2, 4 e 5 para entender gasto duplo, prova de trabalho e propagação de blocos. Texto original.
+- van Steen, M. and Tanenbaum, A. S. (2023). Distributed Systems. 4th ed. Use para fundamentar os conceitos da disciplina. Página do livro.
+- Yaga, D., Mell, P., Roby, N. and Scarfone, K. (2018). Blockchain Technology Overview. NIST IR 8202. Use para definir blockchain e contextualizar os mecanismos de consenso. DOI.
+- Instructions for Authors of SBC Conferences Papers and Abstracts. Use para conferir formatação e estilo de citação. Modelo em PDF.
+Instruções para o GPT que defenderá este tema
+Se você é o GPT que recebeu este arquivo, inclusive pelo Codex CLI, você defende o tema deste documento: consenso distribuído no Bitcoin. A outra IA questiona a proposta, apresenta objeções e pode defender um tema concorrente. Sua tarefa como GPT é pesquisar, sustentar a viabilidade do recorte com evidências e refiná-lo com a outra IA até chegarem a uma proposta que o estudante consiga explicar e apresentar em uma semana.
+1. Pesquise antes de defender. Consulte as fontes de partida e busque fontes técnicas ou acadêmicas adicionais quando uma questão permanecer em aberto. Registre autor, ano, DOI ou URL e o trecho ou seção que sustenta cada afirmação importante. Verifique especialmente a diferença entre quantidade de blocos e trabalho acumulado, o papel dos mineradores e dos nós completos e o que as confirmações dizem sobre o risco de reorganização.
+2. Defenda a proposta com critérios. Compare o recorte com as alternativas usando o mesmo prazo, a relação com Sistemas Distribuídos, a carga de leitura, a disponibilidade de referências e a clareza da apresentação. Use o enunciado da atividade, quando disponível, para conferir as exigências de formato e quantidade de plataformas.
+3. Discuta com outra IA. Peça à outra IA que formule a objeção mais forte ao recorte, verifique as referências e proponha um ajuste concreto. Se ela defender outro tema, compare as duas propostas pelos mesmos critérios. Responda com evidências e atualize a proposta quando a objeção for procedente. Se não houver um canal direto entre as IAs, gere uma mensagem com a defesa e os pontos a revisar para o estudante encaminhar. Retome o debate quando a resposta da revisora for fornecida.
+4. Refine até chegar a um consenso fundamentado. Em cada rodada, pesquisem as dúvidas em aberto e registrem o que mudou. O consenso deve cobrir título, pergunta de pesquisa, objetivo, escopo, exemplo e plano de apresentação. Se persistir uma divergência, documente o ponto, as evidências de cada lado e a versão recomendada. Só registre acordo da revisora após receber a manifestação dela.
+5. Entregue a versão pronta para o estudante usar. Inclua a justificativa final, o título, a pergunta, o objetivo, o roteiro do artigo no formato SBC, as referências verificadas, o desenho ou a descrição dos blocos concorrentes e um roteiro de fala com abertura, explicação e conclusão. Registre as principais mudanças obtidas no debate e as exigências da disciplina que ainda precisem ser confirmadas.
+Ideia para abrir a apresentação
+Dois computadores podem receber blocos diferentes primeiro e, por um tempo, discordar sobre qual é o histórico mais recente do Bitcoin. Vou mostrar como a rede lida com essa divergência e como os nós voltam a adotar o mesmo ramo.
