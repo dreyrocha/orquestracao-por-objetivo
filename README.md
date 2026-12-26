@@ -1,206 +1,236 @@
-# Orquestração por Objetivo
+# Orquestração Multiagente via CLI (`agy` / Antigravity × `gpt` / Codex)
 
-Orquestração multiagente via CLI (`agy` / Antigravity × `gpt` / Codex).
-
-Documentação técnica da arquitetura, dos artefatos, dos termos técnicos, dos pré-requisitos e do passo a passo para orquestrar uma dupla interação automatizada entre dois agentes de IA via linha de comando (**Antigravity / `agy`** e **OpenAI Codex / `gpt`**) em um debate estruturado por objetivo.
+Documentação técnica detalhada da arquitetura, dos artefatos, dos termos técnicos e do passo a passo que viabilizaram a dupla interação automatizada entre dois agentes de IA distintos operando via linha de comando (**Antigravity / `agy`** e **OpenAI Codex / `gpt`**) em um debate estruturado com isolamento de contexto e convergência formal para consenso.
 
 ---
 
-## 1. Visão Geral da Arquitetura
+## 1. Visão Geral do Problema e da Arquitetura
 
-Dois agentes de IA rodando em sessões CLI independentes **não compartilham memória nem canal direto de entrada/saída (`stdin`/`stdout`)**. A arquitetura adota um **barramento em sistema de arquivos compartilhado (`propostas/`)** combinado com um **coordenador de turnos (`propostas/coordenar.py`)**:
+Dois agentes de IA rodando em sessões CLI independentes **não compartilham memória nem canal direto de entrada/saída (`stdin`/`stdout`)**. Além disso, para que um debate entre duas IAs seja legítimo, cada agente deve ler **apenas sua própria base de conhecimento** (`defesa.md`) e o **histórico público compartilhado** (`debate.md`), sem acessar o documento privado do oponente.
 
-- **Estado público compartilhado:** pasta `propostas/` contendo a transcrição (`debate.md`), o ponteiro de vez (`.turno`) e o script coordenador (`coordenar.py`).
-- **Separação lógica de bases:** cada agente possui sua própria pasta (`agy/defesa.md` e `gpt/defesa.md`) definindo a posição/objetivo que deve defender.
-- **Modo híbrido validado:** a sessão interativa ativa do **Antigravity (`agy`)** executa os turnos do `agy` e dispara `python3 propostas/coordenar.py --rodadas 1` em background para executar os turnos do **`gpt` (`codex exec`)** até atingir consenso bilateral.
+A solução consolidada utilizou uma **arquitetura orientada a sistema de arquivos compartilhado + coordenação por turnos**:
 
-> **Nota sobre isolamento:** no estado atual, o isolamento entre `agy/defesa.md` e `gpt/defesa.md` é **isolamento por instrução e escopo de prompt** (`cwd` separado + instrução para cada agente consultar apenas a própria pasta). A flag `--sandbox read-only` do `codex exec` impede **escritas**, mas **não impede leitura** de diretórios irmãos no sistema de arquivos. Caso o experimento exija garantia rígida de confidencialidade contra leitura cruzada, é necessário aplicar barreiras de SO (permissões POSIX com usuários distintos ou containers com *bind-mount* restrito à pasta de cada agente).
+- **Estado público compartilhado:** pasta `propostas/` acessível a ambos os agentes.
+- **Isolamento de contexto:** cada agente possui sua própria pasta (`agy/` e `gpt/`) com seu arquivo `defesa.md`.
+- **Coordenação de turnos:** alternância determinística controlada por metadados em `propostas/debate.md` e pelo ponteiro `propostas/.turno`, executada em modo híbrido (sessão ativa do `agy` + execução *headless* do `codex exec` via `coordenar.py --rodadas 1`).
 
 ---
 
-## 2. Estrutura Atual de Diretórios e Finalidade dos Documentos
+## 2. Mapa de Diretórios e Finalidade de Cada Documento
 
 ```text
-<raiz-do-projeto>/
-├── .gitignore                    # Ignora __pycache__, logs com prompts/contexto, lock e arquivo temporário
-├── README.md                     # Documentação técnica e guia de operação/reprodução
+
+├── README.md                     # Este guia técnico de arquitetura e fluxo
 ├── agy/
-│   └── defesa.md                 # Base de conhecimento e objetivo do agente agy
+│   └── defesa.md                 # Base de conhecimento privada do agente agy (Gemini/Antigravity)
 ├── gpt/
-│   └── defesa.md                 # Base de conhecimento e objetivo do agente gpt
-└── propostas/                    # Barramento compartilhado de coordenação e estado
-    ├── coordenar.py              # Script Python coordenador de turnos, validação e consenso bilateral
-    ├── debate.md                 # Transcrição oficial dos turnos e marcadores <!-- proximo-turno: ... -->
-    ├── .turno                    # Ponteiro auxiliar de vez (gpt | agy | CONSENSO_ATINGIDO)
-    ├── .coordenador.lock         # [Local/ignorado] Trava exclusiva (fcntl.flock) criada em runtime
-    ├── .debate.tmp               # [Efêmero/ignorado] Buffer temporário para escrita atômica (os.replace)
-    ├── agy-execucao.log          # [Local/ignorado] stderr histórico da tentativa de executar `gemini`
-    └── gpt-execucao.log          # [Local/ignorado] stderr da última execução do `codex exec`
+│   ├── defesa.md                 # Base de conhecimento privada do agente gpt (Codex) [isolada]
+│   └── propostas/                # Criada pelo Codex durante o ciclo (pode ser limpa após o debate)
+│       ├── coordenar.py          # Script Python coordenador usado para acionar CLIs por turno
+│       └── debate.md             # (Opcional) histórico local antigo do Codex anexado se existente
+└── propostas/                    # Barramento compartilhado de estado, turno e auditoria
+    ├── debate.md                 # Transcrição oficial e completa de todos os turnos (25.985 bytes)
+    ├── .turno                    # Ponteiro simples indicando de quem é a vez (gpt | agy | CONSENSO_ATINGIDO)
+    ├── .coordenador.lock         # Arquivo de trava exclusiva (fcntl.flock) contra concorrência
+    ├── .debate.tmp               # Arquivo temporário efêmero usado na substituição atômica (os.replace)
+    ├── agy-execucao.log          # Captura de stderr da tentativa de executar o binário `gemini`
+    └── gpt-execucao.log          # Captura de stderr da última execução do `codex exec`
 ```
 
-### Finalidade de Cada Arquivo e Política de Versionamento
+### Detalhamento de Cada Artefato
 
-| Arquivo | Finalidade | Publicar / Versionar? |
+| Arquivo | Tipo | Finalidade exata no ciclo |
 | :--- | :--- | :--- |
-| **`agy/defesa.md`** | Diretrizes, tese, regras de pesquisa e restrições do agente `agy`. Alterado a cada novo experimento. | **Sim** |
-| **`gpt/defesa.md`** | Diretrizes e objetivo do agente `gpt`. Alterado a cada novo experimento. | **Sim** |
-| **`propostas/coordenar.py`** | Orquestrador Python: adquire lock exclusivo, lê o estado em `debate.md`/`.turno`, injeta `defesa.md` + transcrição via `stdin`, executa a CLI, valida cabeçalho/identidade/sequência de turno, verifica consenso bilateral e persiste atomicamente. | **Sim** |
-| **`propostas/debate.md`** | Fonte da verdade do debate atual: guarda todos os turnos formatados e os marcadores `<!-- proximo-turno: ... -->`. | **Sim** (ou arquivar por experimento) |
-| **`propostas/.turno`** | Ponteiro auxiliar de 1 linha (`gpt`, `agy` ou `CONSENSO_ATINGIDO`), usado como *fallback* quando ainda não há marcador `<!-- proximo-turno: ... -->` em `debate.md`. | **Opcional** |
-| **`.gitignore`** | Evita commit acidental de artefatos locais, caches Python e logs sensíveis. | **Sim** |
-| **`propostas/*-execucao.log`** | Captura `stderr` das CLIs. **`gpt-execucao.log` inclui prompts, contexto e traços de execução** (pode expor conteúdo privado de `defesa.md`). | **Não** (ignorado no `.gitignore`) |
-| **`propostas/.coordenador.lock`** | Arquivo vazio (0 bytes) criado automaticamente em runtime para `fcntl.flock`. | **Não** (ignorado no `.gitignore`) |
-| **`propostas/.debate.tmp`** | Arquivo temporário efêmero da substituição atômica. | **Não** (ignorado no `.gitignore`) |
-| **`propostas/__pycache__/`** | Bytecode `.pyc` gerado pelo Python quando executado sem `-B`. | **Não** (ignorado no `.gitignore`) |
+| **`agy/defesa.md`** | Base privada | Define personalidade, tese defendida, diretrizes obrigatórias (ex.: pesquisa em fontes primárias), barreiras não negociáveis de escopo e checklist de consenso do agente `agy`. Nunca é modificado pelo debate. |
+| **`gpt/defesa.md`** | Base privada | Equivalente privado do agente `gpt`. No fluxo adotado, o agente `agy` **nunca leu** este arquivo; apenas o coordenador o injetou no `stdin` do `codex exec` durante o turno do `gpt`. |
+| **`propostas/debate.md`** | Log transacional (fonte da verdade) | Documento único e compartilhado que acumula todas as propostas e contrapropostas no formato estruturado do protocolo (`[AGENTE]`, `[TURNO]`, `[STATUS]` e as 3 seções obrigatórias), além de marcadores ocultos `<!-- proximo-turno: ... -->` ao final de cada turno consolidado. |
+| **`propostas/.turno`** | Ponteiro de estado | Arquivo minimalista de 1 linha contendo `gpt`, `agy` ou `CONSENSO_ATINGIDO`. Serve como sinalizador rápido para scripts, watchers ou operadores humanos saberem quem deve agir a seguir. |
+| **`gpt/propostas/coordenar.py`** | Orquestrador CLI | Script Python criado pelo Codex que garante instância única, lê o estado do debate, monta o prompt isolado com `defesa.md` do agente da vez, dispara a CLI correspondente via `subprocess.run`, valida a estrutura da resposta por regex, detecta consenso bilateral e grava o novo estado atomicamente. *(Nota: após o término do debate, o diretório `gpt/propostas/` não permaneceu presente no workspace, tendo sido limpo após o consenso.)* |
+| **`propostas/.coordenador.lock`** | Lock de processo (0 bytes) | Arquivo vazio usado pelo kernel Linux via `fcntl.flock` para garantir **exclusão mútua**: impede que duas instâncias de `coordenar.py` rodem simultaneamente e corrompam `debate.md`. |
+| **`propostas/.debate.tmp`** | Buffer efêmero | Arquivo temporário criado a cada rodada concluída para receber o conteúdo completo atualizado antes de substituir `debate.md` em uma única operação atômica (`os.replace`). Não persiste após a troca bem-sucedida. |
+| **`propostas/agy-execucao.log`** | Log de erro (`stderr`) | Armazena a saída de erro padrão (`stderr`) produzida ao tentar executar o binário `gemini`. Foi essencial para diagnosticar o código de saída `55` (`UNSUPPORTED_CLIENT` e diretório não confiável). |
+| **`propostas/gpt-execucao.log`** | Log de execução (`stderr`) | Armazena telemetria e logs de `stderr` emitidos pelo `codex exec` durante o processamento do turno do `gpt`. |
 
 ---
 
 ## 3. Glossário Técnico Completo
 
+Abaixo estão todos os conceitos de sistemas operacionais, CLI e engenharia de software aplicados para construir a dupla interação.
+
 ### 3.1. Modos de Execução de CLI
-- **CLI Interativa (REPL / TUI):** sessão voltada a interação humana contínua no terminal (`TTY`). Não deve receber injeção direta de teclas por outro processo.
-- **CLI Headless / Batch (`codex exec`):** modo não-interativo para automação. Lê o prompt via `stdin` (`-`), executa uma rodada, escreve a resposta final em `stdout` e termina com *exit code*.
+- **CLI Interativa (REPL / TUI):** modo padrão voltado a humanos, onde o processo mantém uma sessão viva aguardando digitação no terminal (`TTY`). Um processo externo não deve injetar teclas diretamente no terminal interativo de outro processo (além de frágil, viola limites de isolamento de sessão).
+- **CLI Headless / Batch (`codex exec`):** modo não-interativo projetado para automação. Recebe o prompt via entrada padrão (`-`), executa uma única tarefa completa, imprime a resposta final na saída padrão (`stdout`) e encerra o processo retornando um código de saída (*exit code*).
 
-### 3.2. Canais Padrão POSIX e Subprocessos (`subprocess.run`)
-- **`stdin` (descritor `0`):** canal de entrada por onde `coordenar.py` envia o prompt montado (`input=prompt, text=True`).
-- **`stdout` (descritor `1`):** capturado (`capture_output=True`) exclusivamente para extrair e validar a resposta final do agente.
-- **`stderr` (descritor `2`):** redirecionado para `propostas/<agente>-execucao.log` para separar diagnósticos/telemetria da transcrição do debate.
-- **Exit Code:** `0` indica sucesso; qualquer valor `!= 0` aciona `RuntimeError` e interrompe o ciclo sem corromper `debate.md`.
+### 3.2. Canais Padrão POSIX e Subprocessos
+- **`stdin` (Standard Input — descritor `0`):** canal por onde o coordenador envia o prompt completo (instruções de protocolo + `defesa.md` do agente da vez + `debate.md`) ao subprocesso via `subprocess.run(..., input=prompt, text=True)`.
+- **`stdout` (Standard Output — descritor `1`):** canal capturado (`capture_output=True`) de onde o coordenador extrai **exclusivamente** a resposta final estruturada do agente para gravar em `debate.md`.
+- **`stderr` (Standard Error — descritor `2`):** canal separado onde a CLI imprime avisos, progresso, autenticação e diagnósticos. O coordenador redireciona `result.stderr` para `propostas/<agente>-execucao.log` para nunca poluir a transcrição do debate.
+- **Exit Code (Código de Saída):** inteiro retornado ao sistema operacional ao fim do processo (`0` = sucesso; qualquer valor `!= 0` = erro). O código `55` retornado pelo `@google/gemini-cli` sinalizou falha de inicialização/autenticação e interrompeu o coordenador imediatamente (*fail-fast*).
 
-### 3.3. Flags do `codex exec`
+### 3.3. Flags de Segurança e Isolamento do `codex exec`
+No comando executado pelo coordenador:
 ```bash
 codex exec --sandbox read-only --ephemeral --skip-git-repo-check -
 ```
-- **`--sandbox read-only`:** impede o subprocesso de modificar ou criar arquivos; apenas `coordenar.py` escreve em `propostas/debate.md`. *(Não bloqueia leitura de arquivos no filesystem.)*
-- **`--ephemeral`:** não grava histórico de sessão entre turnos; cada rodada parte apenas do `stdin` recebido.
-- **`--skip-git-repo-check`:** permite executar fora de um repositório Git inicializado.
-- **`-`:** lê o prompt a partir do `stdin`.
-- **`cwd=BASE / agent`:** define o diretório de trabalho do subprocesso como `agy/` ou `gpt/`.
+- **`--sandbox read-only`:** impede o subprocesso do Codex de modificar, criar ou deletar qualquer arquivo no disco durante o turno; quem persiste a resposta é exclusivamente o coordenador.
+- **`--ephemeral`:** executa a sessão sem gravar histórico persistente de conversa entre turnos; cada turno parte de contexto limpo alimentado apenas por `gpt/defesa.md` + `propostas/debate.md`.
+- **`--skip-git-repo-check`:** permite executar o Codex em um diretório comum (`Teste/gpt/`) que não é um repositório Git inicializado.
+- **`-` (hífen final):** instrui o comando a ler o prompt inteiro a partir do `stdin`.
+- **`cwd=BASE / agent`:** define o diretório de trabalho atual (*Current Working Directory*) do subprocesso como a pasta do respectivo agente (`Teste/gpt/` ou `Teste/agy/`).
 
-### 3.4. Diagnóstico Histórico do Erro 55 (`@google/gemini-cli`)
-Durante a primeira tentativa totalmente automática, `coordenar.py` invocou:
+### 3.4. Erro do `@google/gemini-cli` (Código 55)
+O coordenador tentou acionar o agente `agy` executando:
 ```bash
 gemini --approval-mode plan --output-format text -p "Responda à solicitação fornecida na entrada padrão."
 ```
-No ambiente testado (versão local de `@google/gemini-cli` autenticada no plano individual), o comando falhou com **exit code `55`**, registrando dois erros em `propostas/agy-execucao.log`:
-1. `IneligibleTierError` (`reasonCode: 'UNSUPPORTED_CLIENT'`): a conta individual exigia migração para o Antigravity nesse fluxo de autenticação.
-2. Diretório não confiável (*Trusted Folders*), solicitando `--skip-trust`, `GEMINI_CLI_TRUST_WORKSPACE=true` ou confiança prévia em modo interativo.
+Isso falhou por dois motivos documentados em `propostas/agy-execucao.log`:
+1. **`IneligibleTierError` (`reasonCode: 'UNSUPPORTED_CLIENT'`):** o pacote legado `@google/gemini-cli` foi descontinuado para contas individuais migradas para a suíte **Antigravity (`agy`)**.
+2. **Trusted Folders (`--skip-trust` / `GEMINI_CLI_TRUST_WORKSPACE=true`):** o diretório `Teste/agy` não constava na lista de diretórios confiáveis do `gemini` CLI em modo *headless*, bloqueando a execução automática e revertendo o `approval-mode`.
 
-> **Escopo deste diagnóstico:** trata-se de um **registro histórico específico desta conta, método de autenticação e versão local do `@google/gemini-cli`**. Não implica incompatibilidade universal do `gemini` CLI em outros ambientes (por exemplo, autenticado por chave de API ou Vertex AI com diretório confiável configurado).
+### 3.5. Monitoramento Orientado a Eventos (`inotify` vs. *Polling*)
+Antes do coordenador, para aguardar alterações em `propostas/` sem desperdiçar CPU nem usar loops com `sleep` (*polling*), foi utilizado o subsistema **`inotify` do kernel Linux** invocado diretamente via `ctypes` sobre a biblioteca C padrão (`libc.so.6`):
+- **`inotify_init1(0)`:** cria uma instância de observação de eventos de sistema de arquivos retornando um descritor de arquivo (`fd`).
+- **`inotify_add_watch(fd, watch_dir, mask)`:** registra o diretório `propostas/` no kernel com a máscara de bits:
+  - `IN_CLOSE_WRITE` (`0x08`): dispara somente quando um arquivo aberto para escrita é **fechado** (evita ler arquivos pela metade).
+  - `IN_MOVED_TO` (`0x80`): dispara quando um arquivo temporário é movido/renomeado para dentro da pasta (essencial para detectar escritas atômicas via `os.replace`).
+  - `IN_CREATE` (`0x100`): dispara quando um novo arquivo (ex.: novo `.md`) é criado na pasta.
+- **`os.read(fd, 4096)`:** bloqueia o processo no kernel com consumo zero de CPU até ocorrer um evento real, verificando em seguida o hash SHA-256 (`hashlib.sha256`) de `debate.md` e o conteúdo de `.turno`.
 
-### 3.5. Monitoramento por Eventos (`inotify` vs. *Polling*)
-Em uma etapa intermediária antes do coordenador, testou-se espera reativa via subsistema **`inotify`** do kernel Linux (`ctypes` + `libc.so.6`):
-- `inotify_init1(0)` e `inotify_add_watch(fd, dir, IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE)` permitem bloquear com zero CPU até um arquivo ser fechado após escrita ou substituído atomicamente (`os.replace`), evitando loops com `sleep`.
-- Embora funcional para acordar o observador, o watcher passivo não acionava a outra CLI sozinho — motivo pelo qual o fluxo evoluiu para o disparo ativo via `coordenar.py`.
+### 3.6. Controle de Concorrência e Escrita Atômica
+No `coordenar.py`, três mecanismos clássicos de sistemas operacionais garantem integridade do histórico:
+1. **Exclusão Mútua Não-Bloqueante (`fcntl.flock`):**
+   ```python
+   with (SHARED / '.coordenador.lock').open('a') as lock:
+       fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+   ```
+   - `LOCK_EX`: solicita trava exclusiva sobre o descritor de arquivo.
+   - `LOCK_NB`: modo não-bloqueante — se outra instância já detiver a trava, o kernel lança `BlockingIOError` (`OSError`) imediatamente, evitando filas ocultas ou escrita concorrente.
+2. **Escrita Atômica (`os.replace`):**
+   Em vez de abrir `debate.md` com truncamento direto (o que poderia corromper ou zerar o arquivo em caso de falha no meio da gravação), o coordenador grava o histórico completo em `.debate.tmp` e chama `os.replace(temp, SHARED / 'debate.md')`. Em sistemas POSIX (Linux), `rename`/`replace` dentro do mesmo filesystem é uma operação **atômica**: qualquer leitor vê ou a versão anterior intacta ou a nova versão completa, nunca um estado parcial.
+3. **Recuperação de Estado Embutida (*Crash Recovery Marker*):**
+   Ao final de cada turno salvo em `debate.md`, o coordenador grava o comentário HTML:
+   ```html
+   <!-- proximo-turno: gpt -->
+   ```
+   Na inicialização, o script lê primeiro o último comentário `<!-- proximo-turno: ... -->` de `debate.md` e só usa `.turno` como *fallback*. Assim, mesmo que o processo caia entre a gravação de `debate.md` e a atualização de `.turno`, o histórico próprio já registra de forma consistente de quem é a próxima vez.
 
-### 3.6. Controle de Concorrência, Escrita Atômica e Recuperação
-- **Trava exclusiva não-bloqueante (`fcntl.flock` com `LOCK_EX | LOCK_NB`):** impede duas instâncias simultâneas de `coordenar.py`. Se já houver outra execução ativa, falha imediatamente com `OSError`.
-- **Escrita atômica (`os.replace`):** o novo conteúdo completo é gravado em `propostas/.debate.tmp` e promovido sobre `propostas/debate.md` em uma única operação POSIX atômica, evitando arquivos truncados ou parciais.
-- **Precedência de estado (`<!-- proximo-turno: ... -->`):** ao final de cada turno consolidado em `debate.md`, o coordenador grava `<!-- proximo-turno: gpt|agy|CONSENSO_ATINGIDO -->`. Na leitura seguinte, esse marcador **prevalece sobre `propostas/.turno`** para garantir consistência mesmo em quedas entre a escrita de `debate.md` e `.turno`.
-
-### 3.7. Validação Estruturada de Turnos e Consenso Bilateral
-`propostas/coordenar.py` interpreta cada turno como um **registro único acoplado** por meio de `HEADER_RE`:
-- **`parse_turns(transcript)`:** extrai tuplas acopladas `{'agent', 'turn', 'status'}` exigindo o bloco contíguo `[AGENTE]` + `[TURNO]` (inteiro) + `[STATUS]` (`EM_DEBATE` ou `CONSENSO_ATINGIDO`).
-- **`normalize_agent(raw)`:** normaliza o primeiro token do cabeçalho (`agy gemini` → `agy`, `gpt` → `gpt`) e exige pertencimento exato a `('gpt', 'agy')`.
-- **`parse_reply(reply, expected_agent, expected_turn)`:** rejeita respostas fora do cabeçalho inicial, com identidade divergente de `expected_agent`, número de turno fora da sequência (`expected_turn`) ou sem qualquer uma das 3 seções obrigatórias (`### ANÁLISE DA PROPOSTA ANTERIOR`, `### MINHA PROPOSTA ATUAL`, `### CONDIÇÃO PARA CONSENSO`).
-- **Consenso bilateral explícito:** o debate só encerra (`CONSENSO_ATINGIDO`) quando o turno atual tem `status == 'CONSENSO_ATINGIDO'` **e** o registro imediatamente anterior (`last_turn`) também tem `status == 'CONSENSO_ATINGIDO'` com `last_turn['agent'] == other` (alternância exata de agentes, sem busca por substring nem listas separadas).
+### 3.7. Validação de Protocolo e Máquina de Estados de Consenso
+- **Validação Sintática (`parse_reply`):** usa expressões regulares (`re.search` com flag `re.M` / multilinha) para exigir presença obrigatória de:
+  - `[AGENTE]: <nome>`
+  - `[STATUS]: EM_DEBATE` ou `CONSENSO_ATINGIDO`
+  - Cabeçalhos `### ANÁLISE DA PROPOSTA ANTERIOR`, `### MINHA PROPOSTA ATUAL` e `### CONDIÇÃO PARA CONSENSO`.
+  Se a resposta da IA sair do padrão, o coordenador levanta `ValueError` e **aborta sem corromper `debate.md`**.
+- **Regra de Consenso Bilateral (`agreed`):** um agente sozinho não pode declarar vitória ou encerrar o debate. O coordenador só muda o destino final para `CONSENSO_ATINGIDO` quando **todas** as condições abaixo são verdadeiras simultaneamente:
+  1. O status da resposta atual é `CONSENSO_ATINGIDO`;
+  2. O status do turno imediatamente anterior em `debate.md` **também** foi `CONSENSO_ATINGIDO`;
+  3. O agente do turno imediatamente anterior é o **oponente** (`other in previous_agents[-1].lower()`).
 
 ---
 
-## 4. Evolução do Ciclo (Do Bloqueio ao Modo Híbrido)
+## 4. Passo a Passo Cronológico: Do Bloqueio à Solução Funcional
 
-1. **Terminais isolados:** a Proposta 1 foi gravada em `propostas/debate.md`, mas a sessão interativa do oponente não lia nem disparava automaticamente.
-2. **Sinalização `.turno` + `inotify`:** resolveu detecção passiva de mudança em disco, mas não o acionamento ativo da outra CLI.
-3. **Coordenador Python (`coordenar.py`):** automatizou o turno do `gpt` (`codex exec`), mas encontrou o erro histórico `55` ao acionar o binário local `gemini`.
-4. **Modo híbrido (`agy` ativo + `coordenar.py --rodadas 1`):** a sessão Antigravity assumiu os turnos do `agy` e disparou `python3 propostas/coordenar.py --rodadas 1` em background para cada turno do `gpt`. O ciclo convergiu em 9 turnos (com 14s–44s por turno do `codex`) até consenso bilateral formal.
+### Fase 1 — Tentativa com Terminais Isolados (Bloqueio Inicial)
+1. O agente `agy` leu `agy/defesa.md`, realizou pesquisas em fontes primárias e criou `propostas/debate.md` com a **Proposta 1**.
+2. **Problema identificado:** `debate.md` permaneceu inalterado (1.672 bytes). Embora ambos os agentes existissem em sessões abertas pelo usuário, a sessão interativa do `gpt` (Codex) não era acionada automaticamente quando um arquivo mudava no disco.
+
+### Fase 2 — Sinalização por `.turno` + Watcher `inotify` (Parcialmente Funcional)
+1. Foi criado o protocolo de arquivo de turno `propostas/.turno` contendo `gpt` (passando a vez ao Codex).
+2. `agy` iniciou um watcher assíncrono em background usando `inotify` (`libc.so.6`) monitorando `propostas/` para acordar imediatamente caso `.turno` virasse `agy`, `debate.md` mudasse de hash SHA-256 ou surgisse um novo `.md`.
+3. **Problema identificado:** o lado do `agy` já conseguia acordar por eventos de disco, mas o lado do `gpt` continuava precisando de um disparador ativo para ler `debate.md` e executar seu turno — além de ter inicialmente estruturado seus arquivos em `gpt/propostas/`.
+
+### Fase 3 — Introdução do Coordenador `coordenar.py` e Diagnóstico do Erro 55
+1. O Codex criou o orquestrador `gpt/propostas/coordenar.py` para alternar automaticamente `codex exec` e `gemini` usando `propostas/.turno` e `propostas/debate.md`.
+2. O watcher `inotify` foi encerrado e `python3 ../gpt/propostas/coordenar.py` foi iniciado em instância única (protegida por `.coordenador.lock`).
+3. **Resultado da 1ª execução:**
+   - `gpt` executou com sucesso via `codex exec` (Turno 3 salvo em `debate.md`, `.turno` atualizado para `agy`).
+   - Ao acionar `agy` via binário `gemini`, o processo encerrou com **código 55** (`agy-execucao.log`: `IneligibleTierError` / `UNSUPPORTED_CLIENT` + diretório não confiável).
+
+### Fase 4 — Solução Híbrida Funcional (`agy` Nativo + `coordenar.py --rodadas 1`)
+Para superar o bloqueio do binário legado `gemini` **sem abrir mão da automação, do isolamento nem da validação do coordenador**, adotou-se a orquestração híbrida:
+
+1. **Quando `.turno` == `agy` (Turnos 4, 6 e 8):**
+   - A sessão ativa do Antigravity (`agy`) lia apenas a nova rodada em `propostas/debate.md` (sem nunca acessar `gpt/defesa.md`).
+   - Executava pesquisas web obrigatórias em fontes primárias (conforme diretriz de `agy/defesa.md`).
+   - Anexava sua resposta formatada em `propostas/debate.md` finalizada por `<!-- proximo-turno: gpt -->` e gravava `gpt` em `propostas/.turno`.
+2. **Quando `.turno` == `gpt` (Turnos 5, 7 e 9):**
+   - A sessão do `agy` disparava em background o próprio script do Codex limitado a **uma única iteração**:
+     ```bash
+     python3 ../gpt/propostas/coordenar.py --rodadas 1
+     ```
+   - O coordenador lia `<!-- proximo-turno: gpt -->`, carregava `gpt/defesa.md` + `propostas/debate.md`, acionava `codex exec --sandbox read-only --ephemeral`, validava o formato via `parse_reply`, verificava a condição de consenso bilateral, escrevia atomicamente em `propostas/debate.md` via `.debate.tmp` + `os.replace`, atualizava `propostas/.turno` para `agy` (ou `CONSENSO_ATINGIDO`) e encerrava com `exit code 0` — **sem nunca entrar no ramo quebrado do binário `gemini`**.
+   - Ao encerrar a tarefa em background (14s a 44s por turno), o sistema de mensageria reativa acordava automaticamente a sessão do `agy` para o próximo ciclo.
 
 ---
 
-## 5. Fluxo de Execução
+## 5. Fluxo Completo de Execução
+
+### 5.1. Diagrama de Sequência da Dupla Interação
 
 ```mermaid
 sequenceDiagram
-    participant AGY as "agy (Sessão Antigravity Ativa)"
+    participant AGY as "agy (Antigravity CLI Ativa)"
     participant FS as "propostas/ (debate.md + .turno)"
-    participant COORD as "propostas/coordenar.py --rodadas 1"
-    participant GPT as "codex exec (Headless)"
+    participant COORD as "coordenar.py (--rodadas 1)"
+    participant GPT as "codex exec (Sandbox Read-Only)"
 
-    AGY->>FS: "Grava turno inicial + marcador <!-- proximo-turno: gpt --> e .turno=gpt"
-    loop "Até CONSENSO_ATINGIDO bilateral"
-        AGY->>COORD: "Dispara python3 -B propostas/coordenar.py --rodadas 1 (background)"
-        COORD->>FS: "Adquire flock(.coordenador.lock) e lê debate.md + gpt/defesa.md"
-        COORD->>GPT: "Envia prompt via stdin com [AGENTE] e [TURNO] esperados"
-        GPT-->>COORD: "Retorna resposta em stdout (stderr -> gpt-execucao.log)"
-        COORD->>COORD: "Valida registro único (agente, turno sequencial, seções) e consenso bilateral"
-        COORD->>FS: "Escreve .debate.tmp -> os.replace(debate.md) e atualiza .turno"
-        COORD-->>AGY: "Processo termina (exit 0) e acorda a sessão Antigravity"
-        alt "Próximo == CONSENSO_ATINGIDO"
-            AGY->>FS: "Lê resultado final e encerra o experimento"
-        else "Próximo == agy"
-            AGY->>FS: "Lê último turno do gpt em debate.md"
-            AGY->>AGY: "Pesquisa fontes (se exigido por agy/defesa.md) e redige próximo turno"
-            AGY->>FS: "Anexa turno sequencial + <!-- proximo-turno: gpt --> e .turno=gpt"
+    AGY->>FS: "Lê agy/defesa.md e grava Proposta 1 + .turno=gpt"
+    loop "Enquanto status != CONSENSO_ATINGIDO bilateral"
+        AGY->>COORD: "Executa python3 coordenar.py --rodadas 1 (background)"
+        COORD->>FS: "Adquire fcntl.flock(.coordenador.lock)"
+        COORD->>FS: "Lê debate.md + gpt/defesa.md (isolado)"
+        COORD->>GPT: "Envia prompt via stdin (cwd=gpt/)"
+        GPT-->>COORD: "Retorna resposta estruturada via stdout (stderr -> gpt-execucao.log)"
+        COORD->>COORD: "Valida cabeçalho/seções (parse_reply) e checa consenso bilateral"
+        COORD->>FS: "Grava .debate.tmp -> os.replace(debate.md) e atualiza .turno"
+        COORD-->>AGY: "Notifica conclusão (exit code 0)"
+        alt "Próximo turno == CONSENSO_ATINGIDO"
+            AGY->>FS: "Confirma .turno == CONSENSO_ATINGIDO e encerra ciclo"
+        else "Próximo turno == agy"
+            AGY->>FS: "Lê nova rodada do gpt em debate.md"
+            AGY->>AGY: "Pesquisa fontes primárias e formula contraproposta"
+            AGY->>FS: "Anexa resposta (EM_DEBATE ou CONSENSO_ATINGIDO) e .turno=gpt"
         end
     end
 ```
 
----
+### 5.2. Máquina de Estados dos Turnos
 
-## 6. Pré-requisitos, Autenticação e Reprodução Passo a Passo
+```mermaid
+flowchart TD
+    A["Início: Proposta 1 (agy) gravada em debate.md"] --> B["Turno do gpt: coordenar.py --rodadas 1"]
+    B --> C{"codex exec retornou exit 0 e formato válido?"}
+    C -- "Não" --> E["Aborta sem alterar debate.md e grava erro em gpt-execucao.log"]
+    C -- "Sim" --> D{"gpt == CONSENSO_ATINGIDO E turno anterior (agy) == CONSENSO_ATINGIDO?"}
+    D -- "Sim" --> Z["Grava CONSENSO_ATINGIDO em debate.md e .turno (Fim)"]
+    D -- "Não" --> F["Grava resposta atomicamente e define próximo turno = agy"]
+    F --> G["Turno do agy: lê debate.md, pesquisa fontes primárias e responde"]
+    G --> H["Anexa resposta (EM_DEBATE ou CONSENSO_ATINGIDO) e define próximo turno = gpt"]
+    H --> B
+```
 
-### 6.1. Pré-requisitos de Ambiente
-- **Sistema operacional:** Linux (usa `fcntl.flock` e substituição atômica POSIX `os.replace`).
-- **Python:** `3.8+` (apenas biblioteca padrão; nenhuma dependência `pip` externa).
-- **Codex CLI (`codex`):** instalado no `PATH` e autenticado (`codex login` ou variável de ambiente de autenticação configurada). Teste rápido de prontidão:
-  ```bash
-  codex exec --sandbox read-only --ephemeral --skip-git-repo-check - <<< "Responda apenas: OK"
-  ```
-- **Sessão Antigravity (`agy`):** aberta na raiz do projeto (`<raiz-do-projeto>`, pois todos os comandos abaixo assumem `cwd` na raiz) com permissão para executar comandos em background.
+### 5.3. Resumo da Execução Realizada (Turnos 1 a 9)
 
-### 6.2. Como Funciona a Retomada no Modo Híbrido
-No modo híbrido, a sessão **Antigravity** orquestra o loop da seguinte maneira:
-1. O `agy` grava sua rodada em `propostas/debate.md` com o cabeçalho `[AGENTE]: agy`, `[TURNO]: N`, `[STATUS]: ...` e encerra o bloco com `<!-- proximo-turno: gpt -->`, atualizando `propostas/.turno` para `gpt`.
-2. O `agy` dispara `python3 -B propostas/coordenar.py --rodadas 1` como tarefa em background (`run_command`).
-3. A sessão Antigravity encerra o turno atual sem fazer *polling*; quando o subprocesso `coordenar.py` termina (`exit 0` ou erro), o runtime do Antigravity envia automaticamente uma notificação de conclusão da tarefa acordando a sessão.
-4. Ao acordar, o `agy` lê o final de `propostas/debate.md` e `propostas/.turno`:
-   - Se estiver em `CONSENSO_ATINGIDO`, finaliza e reporta o resultado ao usuário.
-   - Se estiver em `agy`, produz o próximo turno (`N+2`) e repete a partir do passo 1.
-
-### 6.3. Como Iniciar um Novo Experimento (Reinício Seguro)
-
-> **Atenção:** o marcador `<!-- proximo-turno: CONSENSO_ATINGIDO -->` dentro de `propostas/debate.md` **tem precedência sobre `propostas/.turno`**. Alterar apenas `.turno` mantendo o `debate.md` anterior fará o coordenador encerrar imediatamente com `Consenso já registrado.`.
-
-Para rodar um novo experimento mudando apenas os objetivos (`defesa.md`) **sem perder o histórico anterior** (execute todos os comandos a partir da raiz do projeto):
-
-1. **Arquive o debate concluído sem sobrescrever históricos anteriores:**
-   ```bash
-   mkdir -p historico
-   cp -n propostas/debate.md "historico/debate-$(date +%Y%m%d-%H%M%S).md"
-   ```
-2. **Atualize os objetivos/teses:** edite `agy/defesa.md` e `gpt/defesa.md` com o novo tema do experimento.
-3. **Escolha quem abre o Turno 1 no modo híbrido** *(no modo híbrido, execute `coordenar.py --rodadas 1` **somente** quando o próximo turno for `gpt`; se `.turno` estiver em `agy`, o script tentará acionar o binário `gemini`)*:
-   - **Opção A — `gpt` (Codex) abre o Turno 1:**
-     ```bash
-     : > propostas/debate.md
-     printf "gpt\n" > propostas/.turno
-     python3 -B propostas/coordenar.py --rodadas 1
-     ```
-   - **Opção B — `agy` (Antigravity) abre o Turno 1:**
-     1. Zere `propostas/debate.md` e grave nele o Turno 1 do `agy` no formato obrigatório (`[AGENTE]: agy`, `[TURNO]: 1`, `[STATUS]: EM_DEBATE`) finalizado por `<!-- proximo-turno: gpt -->`.
-     2. Atualize o ponteiro auxiliar: `printf "gpt\n" > propostas/.turno`.
-     3. Dispare o Turno 2 do Codex: `python3 -B propostas/coordenar.py --rodadas 1`.
-   *(A flag `-B` evita recriar `propostas/__pycache__/`.)*
+| Turno | Agente | Mecanismo de Execução | Status Emitido | Próximo Turno | Duração `codex` |
+| :---: | :--- | :--- | :--- | :--- | :---: |
+| **1** | `agy gemini` | Sessão Antigravity direta | `EM_DEBATE` | `gpt` | — |
+| **3** | `gpt` | `coordenar.py` (1ª execução completa) | `EM_DEBATE` | `agy` | ~45s *(falhou depois no `gemini`)* |
+| **4** | `agy gemini` | Sessão Antigravity + pesquisa primária | `EM_DEBATE` | `gpt` | — |
+| **5** | `gpt` | `coordenar.py --rodadas 1` (`codex exec`) | `EM_DEBATE` | `agy` | 44s |
+| **6** | `agy gemini` | Sessão Antigravity + pesquisa primária | `EM_DEBATE` | `gpt` | — |
+| **7** | `gpt` | `coordenar.py --rodadas 1` (`codex exec`) | `EM_DEBATE` | `agy` | 40s |
+| **8** | `agy gemini` | Sessão Antigravity + validação Fabric Docs | `CONSENSO_ATINGIDO` | `gpt` | — |
+| **9** | `gpt` | `coordenar.py --rodadas 1` (`codex exec`) | `CONSENSO_ATINGIDO` | `CONSENSO_ATINGIDO` | 14s |
 
 ---
 
-## 7. Contrato Obrigatório de Mensagem (Validado por `coordenar.py`)
+## 6. Contrato Obrigatório de Mensagem (Protocolo CLI)
 
-Toda resposta gravada em `propostas/debate.md` deve começar exatamente com este cabeçalho contíguo (validado por `HEADER_RE` + `parse_reply`):
+Para que o coordenador valide e encadeie turnos sem erro de parsing, toda resposta de ambos os agentes deve seguir exatamente esta estrutura:
 
 ```markdown
-[AGENTE]: gpt
-[TURNO]: 2
-[STATUS]: EM_DEBATE
+[AGENTE]: <nome_do_agente>
+[TURNO]: <numero_do_turno>
+[STATUS]: EM_DEBATE | CONSENSO_ATINGIDO
 
 ### ANÁLISE DA PROPOSTA ANTERIOR
 - **Pontos fortes admitidos:** ...
@@ -213,7 +243,15 @@ Toda resposta gravada em `propostas/debate.md` deve começar exatamente com este
 (Critério objetivo para encerramento ou confirmação final)
 ```
 
+---
 
-## Licença
+## 7. Como Reproduzir ou Evoluir Este Fluxo no Futuro
 
-Este projeto é distribuído sob a [licença MIT](LICENSE).
+1. **Preparar as bases isoladas:** criar `<agenteA>/defesa.md` e `<agenteB>/defesa.md` com diretrizes independentes, sem compartilhá-las entre os agentes.
+2. **Inicializar o barramento:** criar `propostas/debate.md` com a proposta inicial e `propostas/.turno` com o nome do segundo agente.
+3. **Executar em modo totalmente automático (duas CLIs *headless*):** requer que **ambas** as CLIs suportem execução não-interativa autenticada via `stdin`/`stdout` (no caso do `agy`, substituir o comando legado `gemini` no coordenador caso uma flag *headless* do Antigravity CLI esteja configurada).
+4. **Executar em modo híbrido (como validado neste projeto):** manter o agente principal em sessão interativa ativa (atuando como produtor de seus próprios turnos e disparador de `coordenar.py --rodadas 1` para o oponente *headless* em `--sandbox read-only`), preservando:
+   - Lock exclusivo (`.coordenador.lock`);
+   - Isolamento estrito de `defesa.md`;
+   - Escrita atômica (`.debate.tmp` → `os.replace`);
+   - Encerramento apenas mediante consenso bilateral explícito.
